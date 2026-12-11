@@ -60,14 +60,19 @@ details[open] summary::after{content:"−"}details>div{padding:0 0 16px}
 .lbl{font-size:14px;color:var(--grey);margin:14px 0 6px}
 .link{display:block;width:100%;text-align:left;min-height:48px;border:0;border-bottom:1px solid var(--line);background:none;font-weight:700;padding:0}
 .rules{font-size:14px;color:var(--grey);margin-top:22px}
+.rrow{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:12px;padding:10px 0;border-bottom:1px solid var(--line)}
+.rrow b{display:block;font-size:16px}.rrow span{display:block;font-size:13px;color:var(--grey)}
+.stepper{display:flex;align-items:center;border:2px solid var(--ink)}.stepper button{width:44px;height:44px;border:0;background:var(--bg);font-size:22px;font-weight:700}
+.stepper button:disabled{color:var(--line);cursor:default}.stepper output{min-width:2.4ch;text-align:center;font-weight:800;font-stretch:112%;font-size:20px;font-variant-numeric:tabular-nums}
+.note2{font-size:13px;color:var(--grey);margin:10px 0 0}
 @media(max-width:380px){.big{font-size:18px}}
 </style>
 <h1 class="wide">ECE 358 Exam Review</h1>
 <p class="muted" id="sync">Loading questions…</p>
 <div class="board" id="board" aria-live="polite">
- <div class="row zV"><div class="num wide" id="cV">–</div><div><b>Need review</b><span>4 right in a row → Remember</span></div></div>
- <div class="row zN"><div class="num wide" id="cN">–</div><div><b>Not yet</b><span>3 right in a row → Remember · a miss → Need review</span></div></div>
- <div class="row zR"><div class="num wide" id="cR">–</div><div><b>Remember</b><span>a miss → back to Not yet</span></div></div>
+ <div class="row zV"><div class="num wide" id="cV">–</div><div><b>Need review</b><span id="rV">4 right in a row → Remember</span></div></div>
+ <div class="row zN"><div class="num wide" id="cN">–</div><div><b>Not yet</b><span id="rN">2 right in a row → Remember · a miss → Need review</span></div></div>
+ <div class="row zR"><div class="num wide" id="cR">–</div><div><b>Remember</b><span id="rR">a miss → back to Not yet</span></div></div>
 </div>
 <div class="strip" id="strip"><i class="sV"></i><i class="sN"></i><i class="sR"></i></div>
 <p class="muted" id="poolline"></p>
@@ -86,6 +91,14 @@ details[open] summary::after{content:"−"}details>div{padding:0 0 16px}
   <label class="tog"><input type="checkbox" id="count" checked> Random sessions move questions between zones</label>
   <p class="lbl">Timer</p><div class="seg" id="tmode"></div>
   <p class="lbl" id="minsl">Countdown length</p><div class="seg" id="mins"></div>
+ </div>
+</details>
+<details id="rulebox">
+ <summary>Zone rules</summary>
+ <div>
+  <div id="rules"></div>
+  <p class="note2">A change applies right away. A question whose current streak already meets a new rule moves now; nothing is reset.</p>
+  <div class="btns"><button class="ghost" id="rdef">Back to defaults</button></div>
  </div>
 </details>
 <button class="link" id="toProg">Progress, backup and reset</button>
@@ -190,17 +203,35 @@ textarea{width:100%;min-height:96px;font:14px/1.4 ui-monospace,Menlo,monospace;p
 
 /* ---------- zones ---------- */
 var TARGET = { V: 0.5, N: 0.4, R: 0.1 };
-var NEED = { N: 3, V: 4 };
-function fresh() { return { z: 'N', s: 0, n: 0, c: 0, t: 0 }; }
-// N: 3 right in a row -> R, wrong -> V.  V: 4 right in a row -> R, wrong -> streak 0.  R: wrong -> N.
-function answer(st, ok, now) {
-  var from = st.z;
+var DEF = { nr: 2, vr: 4, nv: 1, rn: 1 }; // right in a row N->R, right in a row V->R, misses in a row N->V, misses in a row R->N
+function fresh() { return { z: 'N', s: 0, n: 0, c: 0, t: 0, m: 0 }; }
+function rulesOf(r) { r = r || DEF; return { nr: r.nr || DEF.nr, vr: r.vr || DEF.vr, nv: r.nv || DEF.nv, rn: r.rn || DEF.rn }; }
+// s = right answers in a row, m = misses in a row. A zone change resets both.
+function answer(st, ok, now, rules) {
+  var r = rulesOf(rules), from = st.z;
   st.n++; if (ok) st.c++;
-  if (from === 'N') { if (ok) { if (++st.s >= NEED.N) { st.z = 'R'; st.s = 0; } } else { st.z = 'V'; st.s = 0; } }
-  else if (from === 'V') { if (ok) { if (++st.s >= NEED.V) { st.z = 'R'; st.s = 0; } } else st.s = 0; }
-  else if (!ok) { st.z = 'N'; st.s = 0; }
+  st.m = st.m || 0;
+  if (from === 'N') {
+    if (ok) { st.m = 0; if (++st.s >= r.nr) { st.z = 'R'; st.s = 0; } }
+    else { st.s = 0; if (++st.m >= r.nv) { st.z = 'V'; st.m = 0; } }
+  } else if (from === 'V') {
+    if (ok) { st.m = 0; if (++st.s >= r.vr) { st.z = 'R'; st.s = 0; } }
+    else { st.s = 0; st.m = 0; }
+  } else {
+    if (ok) st.m = 0;
+    else if (++st.m >= r.rn) { st.z = 'N'; st.s = 0; st.m = 0; }
+  }
   st.t = now;
   return { from: from, to: st.z };
+}
+// Apply new rules to a saved state: a streak or miss count that already meets a rule moves the question now.
+function settle(st, rules) {
+  var r = rulesOf(rules), z = st.z;
+  if (z === 'N' && st.s >= r.nr) { st.z = 'R'; st.s = 0; st.m = 0; }
+  else if (z === 'N' && (st.m || 0) >= r.nv) { st.z = 'V'; st.s = 0; st.m = 0; }
+  else if (z === 'V' && st.s >= r.vr) { st.z = 'R'; st.s = 0; st.m = 0; }
+  else if (z === 'R' && (st.m || 0) >= r.rn) { st.z = 'N'; st.s = 0; st.m = 0; }
+  return st.z !== z;
 }
 
 /* ---------- smart picker: 50% V / 40% N / 10% R over the session ---------- */
@@ -649,7 +680,7 @@ function make(g) {
   throw new Error('generator ' + g.id + ' could not make 4 options');
 }
 
-var Core = { TARGET: TARGET, NEED: NEED, fresh: fresh, answer: answer, Picker: Picker, shuffle: shuffle, GEN: GEN, make: make,
+var Core = { TARGET: TARGET, DEF: DEF, rulesOf: rulesOf, settle: settle, fresh: fresh, answer: answer, Picker: Picker, shuffle: shuffle, GEN: GEN, make: make,
   setRand: function (f) { rand = f; }, _fmt: { fT: fT, fR: fR, fB: fB, fM: fM, sig: sig, plain: plain } };
 if (typeof module !== 'undefined' && module.exports) module.exports = Core; else root.Core = Core;
 })(this);
@@ -665,14 +696,15 @@ const ZL = { V: 'Need review', N: 'Not yet', R: 'Remember' };
 const LS = 'ece358drill.v1';
 const FRESH = Core.fresh();
 let DATA = null, Q = {}, GM = {}, ALL = [], P = {}, EP = {};
-let set = { secs: SECS.slice(), gen: true, len: 20, count: true, timer: 'off', mins: 10 };
+let set = { secs: SECS.slice(), gen: true, len: 20, count: true, timer: 'off', mins: 10, rules: Object.assign({}, Core.DEF) };
+const RULES = [['nr', 'Not yet → Remember', 'right in a row', 1, 10], ['vr', 'Need review → Remember', 'right in a row', 1, 10], ['nv', 'Not yet → Need review', 'misses in a row', 1, 5], ['rn', 'Remember → Not yet', 'misses in a row', 1, 5]];
 let db = null, col = null, ready = {}, dirty = {}, writing = {}, wt = {}, syncState = 'local';
 let S = null, tick = null;
 
 const secOf = id => id.startsWith('G-') ? id.slice(2, 5) : id.slice(0, 3);
 const st = id => P[id] || FRESH;
-const pack = s => [s.z, s.s, s.n, s.c, s.t];
-const unpack = a => ({ z: a[0], s: a[1] | 0, n: a[2] | 0, c: a[3] | 0, t: +a[4] || 0 });
+const pack = s => [s.z, s.s, s.n, s.c, s.t, s.m || 0];
+const unpack = a => ({ z: a[0], s: a[1] | 0, n: a[2] | 0, c: a[3] | 0, t: +a[4] || 0, m: a[5] | 0 });
 function esc(s) { return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
 
 /* ---------- storage ---------- */
@@ -685,7 +717,7 @@ function saveLocal() {
 function loadLocal() {
   try {
     const v = JSON.parse(localStorage.getItem(LS) || 'null'); if (!v) return;
-    if (v.s) set = Object.assign(set, v.s);
+    if (v.s) { set = Object.assign(set, v.s); set.rules = Core.rulesOf(v.s.rules); }
     if (v.r) EP = v.r;
     for (const id in v.p || {}) P[id] = unpack(v.p[id]);
   } catch (e) {}
@@ -708,6 +740,12 @@ function needsPush(sec, remote) {
   return false;
 }
 function touch(sec) { dirty[sec] = true; saveLocal(); schedule(sec); }
+function settleAll() {
+  const now = Date.now(), secs = new Set();
+  for (const id in P) if (Core.settle(P[id], set.rules)) { P[id].t = now; secs.add(secOf(id)); }
+  secs.forEach(touch);
+  return secs.size > 0;
+}
 function schedule(sec) { if (!db) return; clearTimeout(wt[sec]); wt[sec] = setTimeout(() => write(sec), 1200); }
 async function write(sec) {
   if (!db || !ready[sec] || writing[sec] || !dirty[sec]) return;
@@ -744,7 +782,7 @@ async function connect() {
           if (dirty[sec]) schedule(sec);
           if (syncState !== 'saving') syncLine('synced');
         }
-        if (ch) { saveLocal(); refresh(); }
+        if (ch) { settleAll(); saveLocal(); refresh(); }
       }, () => { clearTimeout(slow); syncLine('error'); });
     }
   } catch (e) { clearTimeout(slow); syncLine('local'); }
@@ -771,7 +809,19 @@ function renderHome() {
   seg($('mins'), [[5, '5 min'], [10, '10'], [20, '20'], [30, '30']], set.mins, v => { set.mins = +v; saveLocal(); renderHome(); });
   $('mins').hidden = $('minsl').hidden = set.timer !== 'down';
   $('goSmart').disabled = $('goRand').disabled = !ids.length;
+  const r = set.rules, miss = k => k === 1 ? 'a miss' : `${k} misses in a row`;
+  $('rV').textContent = `${r.vr} right in a row → Remember`;
+  $('rN').textContent = `${r.nr} right in a row → Remember · ${miss(r.nv)} → Need review`;
+  $('rR').textContent = `${miss(r.rn)} → back to Not yet`;
+  $('rules').innerHTML = RULES.map(([k, a, b, lo, hi]) => `<div class="rrow"><div><b>${a}</b><span>${b}</span></div><div class="stepper"><button type="button" data-k="${k}" data-d="-1" aria-label="Fewer"${r[k] <= lo ? ' disabled' : ''}>−</button><output aria-live="polite">${r[k]}</output><button type="button" data-k="${k}" data-d="1" aria-label="More"${r[k] >= hi ? ' disabled' : ''}>+</button></div></div>`).join('');
 }
+function setRules(nr) { set.rules = Core.rulesOf(nr); settleAll(); saveLocal(); renderHome(); }
+$('rules').onclick = e => {
+  const b = e.target.closest('button[data-k]'); if (!b) return;
+  const def = RULES.find(x => x[0] === b.dataset.k), v = Math.min(def[4], Math.max(def[3], set.rules[def[0]] + +b.dataset.d));
+  setRules(Object.assign({}, set.rules, { [def[0]]: v }));
+};
+$('rdef').onclick = () => setRules(Core.DEF);
 $('secs').onclick = e => {
   const b = e.target.closest('.chip'); if (!b) return; const s = b.dataset.s;
   set.secs = set.secs.includes(s) ? set.secs.filter(x => x !== s) : SECS.filter(x => x === s || set.secs.includes(x));
@@ -792,7 +842,7 @@ function start(mode) {
   show('quiz'); startTimer(); nextQ();
 }
 function item(id) { return id.startsWith('G-') ? Core.make(GM[id]) : Q[id]; }
-function dots(z, s) { const k = z === 'N' ? 3 : z === 'V' ? 4 : 0; let h = ''; for (let i = 0; i < k; i++) h += `<i class="${i < s ? 'on' : ''}"></i>`; return k ? `<span class="dots" aria-label="${s} of ${k} in a row">${h}</span>` : ''; }
+function dots(z, s) { const k = z === 'N' ? set.rules.nr : z === 'V' ? set.rules.vr : 0; s = Math.min(s, k); let h = ''; for (let i = 0; i < k; i++) h += `<i class="${i < s ? 'on' : ''}"></i>`; return k ? `<span class="dots" aria-label="${s} of ${k} in a row">${h}</span>` : ''; }
 function badge(id) { const s = st(id); $('zb').className = 'zb ' + s.z; $('zb').innerHTML = dots(s.z, s.s) + esc(ZL[s.z]); }
 function nextQ() {
   if (S.total && S.i >= S.total) return finish();
@@ -821,11 +871,17 @@ function choose(i) {
   let mv = null;
   if (S.count) {
     if (!P[c.id]) P[c.id] = Core.fresh();
-    mv = Core.answer(P[c.id], ok, Date.now()); touch(secOf(c.id));
+    mv = Core.answer(P[c.id], ok, Date.now(), set.rules); touch(secOf(c.id));
   }
   const s = st(c.id), m = $('move');
   if (mv && mv.from !== mv.to) { m.textContent = `${ok ? 'Right' : 'Wrong'} · ${ZL[mv.from]} → ${ZL[mv.to]}`; m.className = 'move ' + mv.to; }
-  else if (mv && s.z !== 'R') { m.textContent = `${ok ? 'Right' : 'Wrong'} · ${s.s} of ${s.z === 'N' ? 3 : 4} in a row`; m.className = 'move ' + s.z; }
+  else if (mv) {
+    const r = set.rules;
+    m.textContent = s.z === 'N' ? (ok ? `Right · ${s.s} of ${r.nr} in a row` : `Wrong · ${s.m} of ${r.nv} misses before Need review`)
+      : s.z === 'V' ? (ok ? `Right · ${s.s} of ${r.vr} in a row` : `Wrong · streak back to 0 of ${r.vr}`)
+      : (ok ? 'Right' : `Wrong · ${s.m} of ${r.rn} misses before Not yet`);
+    m.className = 'move ' + (ok ? s.z : 'V');
+  }
   else { m.textContent = ok ? 'Right' : 'Wrong'; m.className = 'move ' + (ok ? 'R' : 'V'); }
   if (mv) badge(c.id);
   if (c.it.h) $('expl').innerHTML = c.it.e; else $('expl').textContent = c.it.e;
@@ -915,6 +971,7 @@ $('rsty').onclick = () => {
 
 /* ---------- boot ---------- */
 loadLocal();
+settleAll();
 GM = {}; Core.GEN.forEach(g => { GM[g.id] = g; });
 Promise.resolve().then(() => JSON.parse($('qdata').textContent)).then(d => {
   DATA = d; d.q.forEach(q => { Q[q.id] = q; });
